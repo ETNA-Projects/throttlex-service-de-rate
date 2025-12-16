@@ -1,0 +1,41 @@
+# Binaries
+/bin/
+/cmd/throttlex/throttlex
+/cmd/throttlex/throttlex.exe
+throttlex
+throttlex.exe
+
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+go.work
+
+# Coverage
+*.coverprofile
+coverage.out
+coverage.html
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# Test artifacts
+/test-results/
