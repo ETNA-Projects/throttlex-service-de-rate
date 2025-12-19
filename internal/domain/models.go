@@ -1,6 +1,18 @@
+// Package domain defines the core data structures for the rate limiting service.
+// These models are shared across all layers (handlers, service, repository).
 package domain
 
-// Policy represents a rate limiting policy for a tenant
+// Policy defines rate limiting rules for a tenant.
+//
+// Fields:
+//   - TenantID: Unique tenant identifier
+//   - Route: Optional route-specific policy (nil = applies to all routes)
+//   - Scope: TENANT (global) or TENANT_ROUTE (route-specific)
+//   - Algorithm: SLIDING_WINDOW (fixed window) or TOKEN_BUCKET
+//   - Limit: Max requests allowed per window
+//   - WindowSeconds: Time window in seconds
+//   - Burst: Max burst size for TOKEN_BUCKET (ignored for SLIDING_WINDOW)
+//   - TTLSeconds: Optional policy expiration time
 type Policy struct {
 	TenantID      string  `json:"tenantId" binding:"required"`
 	Route         *string `json:"route,omitempty"`
@@ -12,23 +24,24 @@ type Policy struct {
 	TTLSeconds    *int    `json:"ttlSeconds,omitempty"`
 }
 
-// EvaluateRequest represents a rate limit evaluation request
+// EvaluateRequest is the input for rate limit evaluation.
 type EvaluateRequest struct {
 	TenantID string `json:"tenantId" binding:"required"`
 	Route    string `json:"route" binding:"required"`
 }
 
-// EvaluateResponse represents the result of rate limit evaluation
+// EvaluateResponse is the JSON response returned to API clients.
 type EvaluateResponse struct {
 	Allow     bool   `json:"allow"`
 	Remaining *int   `json:"remaining,omitempty"`
 	ResetAt   *int64 `json:"resetAt,omitempty"`
 }
 
-// RateLimitResult contains full evaluation result including headers
+// RateLimitResult is the internal result used by the service layer.
+// It contains all fields needed for HTTP headers (X-RateLimit-*).
 type RateLimitResult struct {
 	Allow     bool
 	Remaining int
 	Limit     int
-	ResetAt   int64
+	ResetAt   int64 // Unix timestamp when the limit resets
 }

@@ -1,3 +1,5 @@
+// Package repository provides data access for rate limiting policies.
+// It uses Redis as the primary storage with an in-memory cache for performance.
 package repository
 
 import (
@@ -13,13 +15,13 @@ import (
 )
 
 const (
-	policyPrefix  = "policies:"
-	globalField   = "_global_"
-	cacheTTL      = 5 * time.Second // Short TTL for policy cache
-	cacheCleanup  = 30 * time.Second
+	policyPrefix = "policies:" // Redis key prefix for policy hashes
+	globalField  = "_global_"  // Hash field for tenant-wide policies
+	cacheTTL     = 2 * time.Second
+	cacheCleanup = 30 * time.Second
 )
 
-// PolicyRepository defines the interface for policy storage operations
+// PolicyRepository defines the interface for policy storage.
 type PolicyRepository interface {
 	Save(ctx context.Context, policy *domain.Policy) error
 	GetByTenant(ctx context.Context, tenantID string) ([]*domain.Policy, error)
@@ -27,20 +29,22 @@ type PolicyRepository interface {
 	InvalidateCache(tenantID string)
 }
 
-// cacheEntry holds a cached policy with expiration
+// cacheEntry stores a policy with its expiration time.
 type cacheEntry struct {
 	policy    *domain.Policy
 	expiresAt time.Time
 }
 
+// redisPolicyRepo implements PolicyRepository using Redis.
+// It includes a local cache to reduce Redis round-trips on the hot path.
 type redisPolicyRepo struct {
-	client *redis.Client
-	// Local cache to avoid Redis RTT on hot path
+	client    *redis.Client
 	cache     map[string]*cacheEntry
 	cacheMu   sync.RWMutex
-	keyBuffer sync.Pool // Reusable string builders
+	keyBuffer sync.Pool // Reuses strings.Builder to avoid allocations
 }
 
+// NewRedisPolicyRepository creates a new repository with Redis backend.
 func NewRedisPolicyRepository(client *redis.Client) PolicyRepository {
 	repo := &redisPolicyRepo{
 		client: client,
@@ -51,18 +55,14 @@ func NewRedisPolicyRepository(client *redis.Client) PolicyRepository {
 			},
 		},
 	}
-
-	// Start cache cleanup goroutine
 	go repo.cleanupLoop()
-
 	return repo
 }
 
-// cleanupLoop removes expired cache entries periodically
+// cleanupLoop removes expired cache entries every 30 seconds.
 func (r *redisPolicyRepo) cleanupLoop() {
 	ticker := time.NewTicker(cacheCleanup)
 	defer ticker.Stop()
-
 	for range ticker.C {
 		r.cacheMu.Lock()
 		now := time.Now()
@@ -75,7 +75,8 @@ func (r *redisPolicyRepo) cleanupLoop() {
 	}
 }
 
-// buildHashKey builds the Redis hash key without fmt.Sprintf allocation
+// buildHashKey creates a Redis key like "policies:tenant-123".
+// Uses sync.Pool to avoid memory allocations.
 func (r *redisPolicyRepo) buildHashKey(tenantID string) string {
 	sb := r.keyBuffer.Get().(*strings.Builder)
 	sb.Reset()
@@ -86,7 +87,7 @@ func (r *redisPolicyRepo) buildHashKey(tenantID string) string {
 	return key
 }
 
-// buildCacheKey builds a cache key for tenant+route
+// buildCacheKey creates a cache key like "tenant-123:/api/users".
 func (r *redisPolicyRepo) buildCacheKey(tenantID, route string) string {
 	sb := r.keyBuffer.Get().(*strings.Builder)
 	sb.Reset()
@@ -98,7 +99,8 @@ func (r *redisPolicyRepo) buildCacheKey(tenantID, route string) string {
 	return key
 }
 
-// Save stores a policy in Redis using a Hash structure
+// Save stores a policy in Redis using a Hash structure.
+// Each tenant has one hash, with fields for each route (or "_global_").
 func (r *redisPolicyRepo) Save(ctx context.Context, policy *domain.Policy) error {
 	hashKey := r.buildHashKey(policy.TenantID)
 	field := r.getRouteField(policy.Route)
@@ -108,76 +110,65 @@ func (r *redisPolicyRepo) Save(ctx context.Context, policy *domain.Policy) error
 		return err
 	}
 
-	// Use pipeline for atomic HSET + optional EXPIRE (1 RTT)
+	// Pipeline: HSET + optional EXPIRE in one round-trip
 	pipe := r.client.Pipeline()
 	pipe.HSet(ctx, hashKey, field, data)
-
 	if policy.TTLSeconds != nil && *policy.TTLSeconds > 0 {
-		ttl := time.Duration(*policy.TTLSeconds) * time.Second
-		pipe.Expire(ctx, hashKey, ttl)
+		pipe.Expire(ctx, hashKey, time.Duration(*policy.TTLSeconds)*time.Second)
 	}
-
-	_, err = pipe.Exec(ctx)
-	if err != nil {
+	if _, err = pipe.Exec(ctx); err != nil {
 		return err
 	}
 
-	// Invalidate cache after write
 	r.InvalidateCache(policy.TenantID)
-
 	return nil
 }
 
-// GetByTenant retrieves all policies for a tenant
+// GetByTenant returns all policies for a tenant.
 func (r *redisPolicyRepo) GetByTenant(ctx context.Context, tenantID string) ([]*domain.Policy, error) {
-	hashKey := r.buildHashKey(tenantID)
-
-	result, err := r.client.HGetAll(ctx, hashKey).Result()
+	result, err := r.client.HGetAll(ctx, r.buildHashKey(tenantID)).Result()
 	if err != nil {
 		return nil, err
 	}
 
-	// Pre-allocate with exact capacity
 	policies := make([]*domain.Policy, 0, len(result))
 	for _, data := range result {
-		policy := &domain.Policy{} // Allocate directly as pointer
+		policy := &domain.Policy{}
 		if err := json.Unmarshal([]byte(data), policy); err != nil {
-			continue
+			continue // Skip malformed entries
 		}
 		policies = append(policies, policy)
 	}
-
 	return policies, nil
 }
 
-// GetByTenantAndRoute retrieves a specific policy with local cache and Redis pipeline
+// GetByTenantAndRoute returns the policy for a specific tenant and route.
+// It first checks the local cache, then Redis.
+// If no route-specific policy exists, it falls back to the global policy.
 func (r *redisPolicyRepo) GetByTenantAndRoute(ctx context.Context, tenantID, route string) (*domain.Policy, error) {
-	// Check local cache first (no Redis RTT)
+	// Check local cache first (avoids Redis round-trip)
 	cacheKey := r.buildCacheKey(tenantID, route)
 	if policy := r.getFromCache(cacheKey); policy != nil {
 		return policy, nil
 	}
 
-	// Also check global cache key
 	globalCacheKey := r.buildCacheKey(tenantID, globalField)
-
 	hashKey := r.buildHashKey(tenantID)
 
-	// Use pipeline to fetch both route and global in 1 RTT
+	// Fetch both route and global in one round-trip
 	pipe := r.client.Pipeline()
 	routeCmd := pipe.HGet(ctx, hashKey, route)
 	globalCmd := pipe.HGet(ctx, hashKey, globalField)
-	pipe.Exec(ctx) // Ignore pipeline error, check individual commands
+	pipe.Exec(ctx)
 
-	// Try route-specific first
+	// Try route-specific first, fallback to global
 	data, err := routeCmd.Result()
 	if err == redis.Nil {
-		// Fallback to global
 		data, err = globalCmd.Result()
 		if err == redis.Nil {
-			return nil, nil
+			return nil, nil // No policy found
 		}
-		cacheKey = globalCacheKey // Cache under global key
+		cacheKey = globalCacheKey
 	}
 	if err != nil {
 		return nil, err
@@ -188,52 +179,41 @@ func (r *redisPolicyRepo) GetByTenantAndRoute(ctx context.Context, tenantID, rou
 		return nil, err
 	}
 
-	// Store in local cache
 	r.setCache(cacheKey, policy)
-
 	return policy, nil
 }
 
-// getFromCache returns cached policy if not expired
 func (r *redisPolicyRepo) getFromCache(key string) *domain.Policy {
 	r.cacheMu.RLock()
 	entry, ok := r.cache[key]
 	r.cacheMu.RUnlock()
-
-	if !ok {
+	if !ok || time.Now().After(entry.expiresAt) {
 		return nil
 	}
-
-	if time.Now().After(entry.expiresAt) {
-		return nil // Expired
-	}
-
 	return entry.policy
 }
 
-// setCache stores policy in local cache
 func (r *redisPolicyRepo) setCache(key string, policy *domain.Policy) {
 	r.cacheMu.Lock()
-	r.cache[key] = &cacheEntry{
-		policy:    policy,
-		expiresAt: time.Now().Add(cacheTTL),
-	}
+	r.cache[key] = &cacheEntry{policy: policy, expiresAt: time.Now().Add(cacheTTL)}
 	r.cacheMu.Unlock()
 }
 
-// InvalidateCache removes all cached entries for a tenant
+// InvalidateCache removes all cached entries for a tenant.
+// Called after policy updates to ensure consistency.
 func (r *redisPolicyRepo) InvalidateCache(tenantID string) {
 	r.cacheMu.Lock()
 	prefix := tenantID + ":"
 	for key := range r.cache {
-		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+		if strings.HasPrefix(key, prefix) {
 			delete(r.cache, key)
 		}
 	}
 	r.cacheMu.Unlock()
 }
 
-// getRouteField returns the hash field name for a route
+// getRouteField returns the hash field name for a route.
+// Returns "_global_" for tenant-wide policies (when route is nil or empty).
 func (r *redisPolicyRepo) getRouteField(route *string) string {
 	if route != nil && *route != "" {
 		return *route

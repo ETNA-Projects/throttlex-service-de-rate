@@ -59,5 +59,5 @@ Si le projet continuait après le module, voici les grandes phases d'évolution 
 
 ---
 
-**État d'avancement actuel :** 🟢 En bonne voie (V0 livrée, Étape 3 entamée).
+**État d'avancement actuel :** V0 livrée, Étape 3 entamée.
 

@@ -1,3 +1,5 @@
+// Package handlers provides HTTP handlers for the rate limiting API.
+// All handlers follow the same pattern: validate input, call service, return JSON response.
 package handlers
 
 import (
@@ -11,21 +13,18 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// RateLimiterHandler handles all rate limiting HTTP endpoints.
 type RateLimiterHandler struct {
 	service service.RateLimiterService
 }
 
+// NewRateLimiterHandler creates a new handler with the given service.
 func NewRateLimiterHandler(service service.RateLimiterService) *RateLimiterHandler {
 	return &RateLimiterHandler{service: service}
 }
 
-// CreatePolicy godoc
-// @Summary Create or replace a policy
-// @Accept json
-// @Produce json
-// @Param policy body domain.Policy true "Policy"
-// @Success 201 {object} domain.Policy
-// @Router /policies [post]
+// CreatePolicy handles POST /policies
+// Creates or replaces a rate limiting policy for a tenant.
 func (h *RateLimiterHandler) CreatePolicy(c *gin.Context) {
 	var policy domain.Policy
 	if err := c.ShouldBindJSON(&policy); err != nil {
@@ -43,12 +42,8 @@ func (h *RateLimiterHandler) CreatePolicy(c *gin.Context) {
 	c.JSON(http.StatusCreated, policy)
 }
 
-// GetPolicies godoc
-// @Summary Get policies for a tenant
-// @Produce json
-// @Param tenantId path string true "Tenant ID"
-// @Success 200 {array} domain.Policy
-// @Router /policies/{tenantId} [get]
+// GetPolicies handles GET /policies/:tenantId
+// Returns all policies for the specified tenant.
 func (h *RateLimiterHandler) GetPolicies(c *gin.Context) {
 	tenantID := c.Param("tenantId")
 	if tenantID == "" {
@@ -66,13 +61,9 @@ func (h *RateLimiterHandler) GetPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, policies)
 }
 
-// Evaluate godoc
-// @Summary Evaluate if a request is allowed
-// @Accept json
-// @Produce json
-// @Param request body domain.EvaluateRequest true "Evaluation request"
-// @Success 200 {object} domain.EvaluateResponse
-// @Router /evaluate [post]
+// Evaluate handles POST /evaluate
+// Checks if a request should be allowed based on the tenant's rate limit policy.
+// Sets X-RateLimit-* headers in the response.
 func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 	var req domain.EvaluateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -81,7 +72,7 @@ func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 		return
 	}
 
-	// Store tenantId in context for logging middleware
+	// Store tenantId in Gin context for the logging middleware
 	c.Set("tenantId", req.TenantID)
 
 	result, err := h.service.Evaluate(c.Request.Context(), &req)
@@ -91,12 +82,11 @@ func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 		return
 	}
 
-	// Set rate limit headers
+	// Standard rate limit headers (RFC 6585)
 	c.Header("X-RateLimit-Limit", strconv.Itoa(result.Limit))
 	c.Header("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
 	c.Header("X-RateLimit-Reset", strconv.FormatInt(result.ResetAt, 10))
 
-	// Build response
 	response := domain.EvaluateResponse{
 		Allow:     result.Allow,
 		Remaining: &result.Remaining,
@@ -105,4 +95,3 @@ func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 
 	c.JSON(http.StatusOK, response)
 }
-

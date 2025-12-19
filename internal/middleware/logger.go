@@ -1,3 +1,4 @@
+// Package middleware provides HTTP middleware for the Gin framework.
 package middleware
 
 import (
@@ -8,7 +9,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// StructuredLogger middleware logs every request in JSON format
+// StructuredLogger returns a Gin middleware that logs all HTTP requests in JSON format.
+// Log level is determined by response status: Error (5xx), Warn (4xx), Info (others).
 func StructuredLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
@@ -16,20 +18,18 @@ func StructuredLogger() gin.HandlerFunc {
 		method := c.Request.Method
 		query := c.Request.URL.RawQuery
 
-		// Process request
 		c.Next()
 
-		// Calculate latency
 		latency := time.Since(start)
 		status := c.Writer.Status()
 
-		// Extract tenantId from context (set by handler) or query
+		// TenantID is set by the Evaluate handler for tracing
 		tenantID := c.GetString("tenantId")
 		if tenantID == "" {
 			tenantID = c.Query("tenantId")
 		}
 
-		// Determine log level based on status
+		// Log level based on HTTP status code
 		logEvent := log.Info()
 		if status >= 500 {
 			logEvent = log.Error()
@@ -37,7 +37,6 @@ func StructuredLogger() gin.HandlerFunc {
 			logEvent = log.Warn()
 		}
 
-		// Build structured log entry
 		logEvent.
 			Str("method", method).
 			Str("path", path).
@@ -52,7 +51,7 @@ func StructuredLogger() gin.HandlerFunc {
 	}
 }
 
-// formatDuration returns a human-readable duration string
+// formatDuration converts a duration to a human-readable string (µs, ms, or s).
 func formatDuration(d time.Duration) string {
 	if d < time.Millisecond {
 		return fmt.Sprintf("%dµs", d.Microseconds())
