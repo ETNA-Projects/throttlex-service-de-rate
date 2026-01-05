@@ -70,6 +70,7 @@ const bucketPrefix = "tb:"  // Token Bucket key prefix
 type RateLimiterService interface {
 	CreatePolicy(ctx context.Context, policy *domain.Policy) error
 	GetPolicies(ctx context.Context, tenantID string) ([]*domain.Policy, error)
+	DeletePolicy(ctx context.Context, tenantID, route string) error
 	Evaluate(ctx context.Context, req *domain.EvaluateRequest) (*domain.RateLimitResult, error)
 }
 
@@ -113,6 +114,11 @@ func (s *rateLimiterService) CreatePolicy(ctx context.Context, policy *domain.Po
 // GetPolicies returns all policies for a tenant.
 func (s *rateLimiterService) GetPolicies(ctx context.Context, tenantID string) ([]*domain.Policy, error) {
 	return s.policyRepo.GetByTenant(ctx, tenantID)
+}
+
+// DeletePolicy removes a specific policy.
+func (s *rateLimiterService) DeletePolicy(ctx context.Context, tenantID, route string) error {
+	return s.policyRepo.Delete(ctx, tenantID, route)
 }
 
 // Evaluate checks if a request should be allowed based on rate limits.

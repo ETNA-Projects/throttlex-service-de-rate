@@ -236,7 +236,8 @@ func TestProperty_TokenBucket_RefillRate(t *testing.T) {
 	}
 
 	// Wait for refill (1 second = 10 tokens, but bucket max is 5)
-	time.Sleep(600 * time.Millisecond) // Wait for ~6 tokens worth of refill
+	// Implementation uses Unix() seconds, so we must wait at least 1s for a tick
+	time.Sleep(1200 * time.Millisecond)
 
 	// Should have tokens again
 	result, _ = svc.Evaluate(ctx, &domain.EvaluateRequest{TenantID: tenantID, Route: "/api/test"})

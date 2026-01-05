@@ -1,152 +1,133 @@
-# ThrottleX - Rate Limiting Service V0
+# ThrottleX - Service de Rate Limiting (V0.1.0)
+[![Go Report Card](https://goreportcard.com/badge/github.com/luigi/throttlex)](https://goreportcard.com/report/github.com/luigi/throttlex)
+[![CI Status](https://github.com/luigi/throttlex/actions/workflows/ci.yml/badge.svg)](https://github.com/luigi/throttlex/actions)
 
-Multi-tenant API Rate Limiting & Quotas service built with Go, Redis, and Docker.
+**ThrottleX** est un service de limitation de débit (Rate Limiting) haute performance, stateless, et multi-tenant, conçu pour gérer des quotas d'API à l'échelle. Il implémente les algorithmes **Fixed Window** et **Token Bucket** via Redis.
 
-## Architecture
+---
 
-**Option A: Stateless + Redis (KV Distributed)**
+## 🏗 Architecture & Choix Techniques
 
-- Clean Architecture with separated layers (domain, repository, service, handlers)
-- Redis for distributed counters with TTL and atomic operations
-- Fixed Window algorithm implementation
-- Fail-open mode for resilience
+> **Décision Architecturale** : **Option A (Stateless + Redis)**
+> La justification complète est disponible dans l'[ADR-001](docs/adr/001-architecture-choice.md).
 
-## Quick Start
+*   **Langage** : Go (Golang) 1.24+ pour la performance et la concurrence.
+*   **Stockage** : Redis (Single Instance) pour les compteurs atomiques (Lua Scripts).
+*   **Protocole** : HTTP/JSON (REST) avec Gin Framework.
+*   **Resilience** : Mode "Fail-Open" (le trafic passe si Redis tombe).
 
-### Prerequisites
+---
 
-- Docker & Docker Compose
-- Go 1.21+ (for local development)
+## 🚀 Démarrage Rapide
 
-### Run with Docker Compose
+### Pré-requis
+*   Docker & Docker Compose
+*   (Optionnel) k6 pour les benchmarks
+
+### Lancer le service
+```bash
+# Lancer l'API et Redis
+docker-compose up -d --build
+
+# Vérifier que tout est UP
+curl localhost:8080/health
+# Réponse : {"status":"UP","redis":"UP"}
+```
+
+---
+
+## ✅ Vérification Complète (Projet "Parfait")
+
+Pour démontrer que le projet répond à **toutes les exigences**, suivez ces étapes de validation.
+
+### 1. Benchmarks & Performance (Étape 4)
+Le service doit répondre en **< 50ms** (P95).
+*   **Résultats validés** : 8.36ms (Nominal), 3.01ms (Burst).
+
+**Commandes de validation :**
+```bash
+# Test nominal (Trafic stable)
+k6 run ThrottleX_Context_Kit/ThrottleX_Context_Kit/tests/k6/scenarios/nominal.js
+
+# Test Burst (Pics de trafic - Token Bucket)
+k6 run ThrottleX_Context_Kit/ThrottleX_Context_Kit/tests/k6/scenarios/burst.js
+```
+
+### 2. Observabilité & Métriques (Étape 5)
+L'API expose des métriques Prometheus pour le monitoring.
+
+**Commande de validation :**
+```bash
+curl http://localhost:8080/metrics | grep http_requests_total
+# Doit afficher les compteurs Prometheus
+```
+
+### 3. Sécurité (SBOM & Audit)
+La sécurité de la supply-chain est garantie.
+*   **SBOM** : Disponible dans `docs/sbom.json`.
+*   **Audit** : Effectué avec `govulncheck`.
+
+### 4. Tests Automatisés (CI)
+Toute la logique (Algorithmes, Concurrence) est testée unitairement.
+
+**Commande de validation :**
+```bash
+go test -v ./...
+# Tous les tests doivent passer (ok)
+```
+
+---
+
+## 📚 Documentation du Projet
+
+Tous les livrables documentaires sont dans le dossier `docs/` :
+
+| Document | Description |
+| :--- | :--- |
+| **[RUNBOOK.md](docs/RUNBOOK.md)** | Guide d'exploitation, restart, et debug en production. |
+| **[SLO.md](docs/SLO.md)** | Objectifs de niveau de service (Disponibilité 99.9%, Latence < 50ms). |
+| **[ADR-001](docs/adr/001-architecture-choice.md)** | Décision d'architecture (Stateless + Redis). |
+| **[BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md)** | Rapport détaillé des performances k6. |
+| **[AUDIT_INITIAL.md](docs/AUDIT_INITIAL.md)** | Audit de code V0 et dette technique. |
+
+---
+
+## 🛠 API Reference
+
+### 1. Créer une politique (`POST /policies`)
+Définit un quota pour un tenant.
 
 ```bash
-docker-compose up --build
+curl -X POST http://localhost:8080/policies \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenantId": "client-A",
+    "scope": "TENANT",
+    "algorithm": "TOKEN_BUCKET",
+    "limit": 100,
+    "windowSeconds": 60,
+    "burst": 20
+  }'
 ```
 
-Service will be available at `http://localhost:8080`
-
-### Run Locally (Development)
+### 2. Évaluer une requête (`POST /evaluate`)
+Vérifie si une requête est autorisée.
 
 ```bash
-# Start Redis
-docker run -d -p 6379:6379 redis:7-alpine
-
-# Set environment
-export REDIS_URL=localhost:6379
-
-# Install dependencies
-go mod download
-
-# Run
-go run cmd/throttlex/main.go
+curl -X POST http://localhost:8080/evaluate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenantId": "client-A",
+    "route": "/api/v1/resource"
+  }'
 ```
 
-## API Endpoints
-
-### Health Check
-```bash
-GET /health
-```
-
-### Create Policy
-```bash
-POST /policies
-Content-Type: application/json
-
-{
-  "tenantId": "t-free-01",
-  "scope": "TENANT",
-  "algorithm": "SLIDING_WINDOW",
-  "limit": 100,
-  "windowSeconds": 60,
-  "burst": 20
-}
-```
-
-### Get Policies
-```bash
-GET /policies/{tenantId}
-```
-
-### Evaluate Rate Limit
-```bash
-POST /evaluate
-Content-Type: application/json
-
-{
-  "tenantId": "t-free-01",
-  "route": "/api/inference"
-}
-```
-
-Response includes headers:
-- `X-RateLimit-Limit`
-- `X-RateLimit-Remaining`
-- `X-RateLimit-Reset`
-
-## Project Structure
-
-```
-.
-├── cmd/
-│   └── throttlex/
-│       └── main.go                 # Entry point
-├── internal/
-│   ├── domain/
-│   │   └── models.go               # Domain models
-│   ├── repository/
-│   │   └── redis_policy_repo.go   # Redis operations
-│   ├── service/
-│   │   └── ratelimiter.go         # Core logic
-│   ├── handlers/
-│   │   └── ratelimiter_handler.go # HTTP handlers
-│   └── middleware/
-│       └── logger.go               # Structured logging
-├── Dockerfile                      # Multi-stage build
-├── docker-compose.yml              # Local orchestration
-└── go.mod                          # Dependencies
-```
-
-## Features
-
-- ✅ Multi-tenant rate limiting
-- ✅ Fixed Window algorithm with Redis
-- ✅ Fail-open mode (allows traffic if Redis is down)
-- ✅ Structured JSON logging
-- ✅ OpenAPI compliant
-- ✅ Docker ready
-- ✅ Health checks
-
-## Configuration
-
-Environment variables:
-
-- `REDIS_URL` - Redis connection (default: `localhost:6379`)
-- `PORT` - HTTP port (default: `8080`)
-- `GIN_MODE` - Gin mode: `debug` or `release`
-
-## Logging
-
-All logs are structured in JSON format:
-
+**Réponse :**
 ```json
 {
-  "level": "info",
-  "method": "POST",
-  "path": "/evaluate",
-  "status": 200,
-  "latency": "2ms",
-  "tenantId": "t-free-01",
-  "message": "http_request"
+  "allow": true,
+  "reason": "",
+  "remaining": 99,
+  "reset": 1704481234
 }
 ```
-
-## Next Steps (V1+)
-
-- [ ] Token Bucket algorithm
-- [ ] Sliding Window algorithm
-- [ ] Metrics export (Prometheus)
-- [ ] OpenTelemetry tracing
-- [ ] Unit & integration tests
-- [ ] Benchmarking with k6

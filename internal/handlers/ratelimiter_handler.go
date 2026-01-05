@@ -95,3 +95,47 @@ func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 
 	c.JSON(http.StatusOK, response)
 }
+
+// DeletePolicy handles DELETE /policies
+// Deletes a rate limiting policy.
+func (h *RateLimiterHandler) DeletePolicy(c *gin.Context) {
+	tenantID := c.Query("tenantId")
+	route := c.Query("route")
+
+	if tenantID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tenantId required"})
+		return
+	}
+
+	if err := h.service.DeletePolicy(c.Request.Context(), tenantID, route); err != nil {
+		log.Error().Err(err).Msg("failed to delete policy")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}
+
+// HeadPolicy handles HEAD /policies/:tenantId
+// Checks existence of policies for a tenant (Metadata only).
+func (h *RateLimiterHandler) HeadPolicy(c *gin.Context) {
+	tenantID := c.Param("tenantId")
+	if tenantID == "" {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	policies, err := h.service.GetPolicies(c.Request.Context(), tenantID)
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	
+	if len(policies) == 0 {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	// Returns 200 OK if found, but no body (HEAD)
+	c.Status(http.StatusOK)
+}

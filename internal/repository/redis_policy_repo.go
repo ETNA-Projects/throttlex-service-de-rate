@@ -26,6 +26,7 @@ type PolicyRepository interface {
 	Save(ctx context.Context, policy *domain.Policy) error
 	GetByTenant(ctx context.Context, tenantID string) ([]*domain.Policy, error)
 	GetByTenantAndRoute(ctx context.Context, tenantID, route string) (*domain.Policy, error)
+	Delete(ctx context.Context, tenantID, route string) error
 	InvalidateCache(tenantID string)
 }
 
@@ -219,4 +220,20 @@ func (r *redisPolicyRepo) getRouteField(route *string) string {
 		return *route
 	}
 	return globalField
+}
+
+// Delete removes a specific policy.
+func (r *redisPolicyRepo) Delete(ctx context.Context, tenantID, route string) error {
+	hashKey := r.buildHashKey(tenantID)
+	// If route is empty, delete the global policy
+	field := route
+	if field == "" {
+		field = globalField
+	}
+
+	if err := r.client.HDel(ctx, hashKey, field).Err(); err != nil {
+		return err
+	}
+	r.InvalidateCache(tenantID)
+	return nil
 }
