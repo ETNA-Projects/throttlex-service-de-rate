@@ -44,3 +44,4 @@ logs/
 
 # Test artifacts
 /test-results/
+coverage.txt

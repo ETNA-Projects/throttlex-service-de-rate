@@ -67,7 +67,7 @@ func TestProperty_FixedWindow_NeverExceedsLimit(t *testing.T) {
 			policy := &domain.Policy{
 				TenantID:      tenantID,
 				Scope:         "TENANT",
-				Algorithm:     "FIXED_WINDOW",
+				Algorithm:     "SLIDING_WINDOW",
 				Limit:         limit,
 				WindowSeconds: 60,
 			}
@@ -165,7 +165,7 @@ func TestProperty_ConcurrentSafety_NoRaceCondition(t *testing.T) {
 	policy := &domain.Policy{
 		TenantID:      tenantID,
 		Scope:         "TENANT",
-		Algorithm:     "FIXED_WINDOW",
+		Algorithm:     "SLIDING_WINDOW",
 		Limit:         limit,
 		WindowSeconds: 60,
 	}
@@ -261,7 +261,7 @@ func TestRateLimiterService_Evaluate_FixedWindow(t *testing.T) {
 	policy := &domain.Policy{
 		TenantID:      "test-tenant",
 		Scope:         "TENANT",
-		Algorithm:     "FIXED_WINDOW",
+		Algorithm:     "SLIDING_WINDOW",
 		Limit:         5,
 		WindowSeconds: 10,
 	}
@@ -337,5 +337,190 @@ func TestRateLimiterService_NoPolicy_AllowByDefault(t *testing.T) {
 
 	if !result.Allow {
 		t.Error("Should allow by default when no policy exists")
+	}
+}
+
+// TestRateLimiterService_GetPolicies tests the GetPolicies method.
+func TestRateLimiterService_GetPolicies(t *testing.T) {
+	client := setupTestRedis(t)
+	defer client.Close()
+
+	policyRepo := repository.NewRedisPolicyRepository(client)
+	svc := NewRateLimiterService(policyRepo, client)
+	ctx := context.Background()
+	client.FlushDB(ctx)
+
+	tenantID := "svc-get-policies"
+
+	// Initially empty
+	policies, err := svc.GetPolicies(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("GetPolicies failed: %v", err)
+	}
+	if len(policies) != 0 {
+		t.Errorf("Expected 0 policies, got %d", len(policies))
+	}
+
+	// Create two policies (different routes)
+	route1 := "/api/v1"
+	route2 := "/api/v2"
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "ROUTE", Algorithm: "SLIDING_WINDOW",
+		Limit: 10, WindowSeconds: 60, Route: &route1,
+	})
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "ROUTE", Algorithm: "TOKEN_BUCKET",
+		Limit: 20, WindowSeconds: 30, Route: &route2, Burst: 5,
+	})
+
+	policies, err = svc.GetPolicies(ctx, tenantID)
+	if err != nil {
+		t.Fatalf("GetPolicies failed: %v", err)
+	}
+	if len(policies) != 2 {
+		t.Errorf("Expected 2 policies, got %d", len(policies))
+	}
+}
+
+// TestRateLimiterService_DeletePolicy tests the DeletePolicy method.
+func TestRateLimiterService_DeletePolicy(t *testing.T) {
+	client := setupTestRedis(t)
+	defer client.Close()
+
+	policyRepo := repository.NewRedisPolicyRepository(client)
+	svc := NewRateLimiterService(policyRepo, client)
+	ctx := context.Background()
+	client.FlushDB(ctx)
+
+	tenantID := "svc-del-policy"
+	route := "/api/del"
+
+	// Create a route-level policy
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "ROUTE", Algorithm: "SLIDING_WINDOW",
+		Limit: 10, WindowSeconds: 60, Route: &route,
+	})
+
+	// Verify it exists
+	policies, _ := svc.GetPolicies(ctx, tenantID)
+	if len(policies) != 1 {
+		t.Fatalf("Expected 1 policy before delete, got %d", len(policies))
+	}
+
+	// Delete it
+	err := svc.DeletePolicy(ctx, tenantID, route)
+	if err != nil {
+		t.Fatalf("DeletePolicy failed: %v", err)
+	}
+
+	// Verify it's gone
+	policies, _ = svc.GetPolicies(ctx, tenantID)
+	if len(policies) != 0 {
+		t.Errorf("Expected 0 policies after delete, got %d", len(policies))
+	}
+}
+
+// TestRateLimiterService_DeletePolicy_GlobalPolicy tests deleting a global (tenant-wide) policy.
+func TestRateLimiterService_DeletePolicy_GlobalPolicy(t *testing.T) {
+	client := setupTestRedis(t)
+	defer client.Close()
+
+	policyRepo := repository.NewRedisPolicyRepository(client)
+	svc := NewRateLimiterService(policyRepo, client)
+	ctx := context.Background()
+	client.FlushDB(ctx)
+
+	tenantID := "svc-del-global"
+
+	// Create a tenant-wide (global) policy — no Route
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "TENANT", Algorithm: "SLIDING_WINDOW",
+		Limit: 100, WindowSeconds: 60,
+	})
+
+	policies, _ := svc.GetPolicies(ctx, tenantID)
+	if len(policies) != 1 {
+		t.Fatalf("Expected 1 global policy, got %d", len(policies))
+	}
+
+	// Delete global policy (empty route)
+	err := svc.DeletePolicy(ctx, tenantID, "")
+	if err != nil {
+		t.Fatalf("DeletePolicy (global) failed: %v", err)
+	}
+
+	policies, _ = svc.GetPolicies(ctx, tenantID)
+	if len(policies) != 0 {
+		t.Errorf("Expected 0 policies after global delete, got %d", len(policies))
+	}
+}
+
+// TestRateLimiterService_Evaluate_RouteSpecificPolicy tests evaluation with a route-level policy.
+func TestRateLimiterService_Evaluate_RouteSpecificPolicy(t *testing.T) {
+	client := setupTestRedis(t)
+	defer client.Close()
+
+	policyRepo := repository.NewRedisPolicyRepository(client)
+	svc := NewRateLimiterService(policyRepo, client)
+	ctx := context.Background()
+	client.FlushDB(ctx)
+
+	tenantID := "svc-route-eval"
+	route := "/api/specific"
+
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "ROUTE", Algorithm: "SLIDING_WINDOW",
+		Limit: 2, WindowSeconds: 60, Route: &route,
+	})
+
+	// First 2 allowed
+	for i := 0; i < 2; i++ {
+		result, err := svc.Evaluate(ctx, &domain.EvaluateRequest{TenantID: tenantID, Route: route})
+		if err != nil {
+			t.Fatalf("Evaluate failed: %v", err)
+		}
+		if !result.Allow {
+			t.Errorf("Request %d should be allowed", i+1)
+		}
+	}
+
+	// 3rd denied
+	result, _ := svc.Evaluate(ctx, &domain.EvaluateRequest{TenantID: tenantID, Route: route})
+	if result.Allow {
+		t.Error("3rd request should be denied")
+	}
+
+	// Different route (no policy) should be allowed
+	result, _ = svc.Evaluate(ctx, &domain.EvaluateRequest{TenantID: tenantID, Route: "/other"})
+	if !result.Allow {
+		t.Error("Different route with no policy should be allowed")
+	}
+}
+
+// TestRateLimiterService_TokenBucket_NoBurst tests token bucket when Burst is not set (falls back to Limit).
+func TestRateLimiterService_TokenBucket_NoBurst(t *testing.T) {
+	client := setupTestRedis(t)
+	defer client.Close()
+
+	policyRepo := repository.NewRedisPolicyRepository(client)
+	svc := NewRateLimiterService(policyRepo, client)
+	ctx := context.Background()
+	client.FlushDB(ctx)
+
+	tenantID := "svc-tb-noburst"
+	svc.CreatePolicy(ctx, &domain.Policy{
+		TenantID: tenantID, Scope: "TENANT", Algorithm: "TOKEN_BUCKET",
+		Limit: 3, WindowSeconds: 60, Burst: 0, // No burst → capacity = Limit = 3
+	})
+
+	allowed := 0
+	for i := 0; i < 5; i++ {
+		result, _ := svc.Evaluate(ctx, &domain.EvaluateRequest{TenantID: tenantID, Route: "/api/x"})
+		if result.Allow {
+			allowed++
+		}
+	}
+	if allowed != 3 {
+		t.Errorf("Expected exactly 3 allowed (capacity=Limit), got %d", allowed)
 	}
 }

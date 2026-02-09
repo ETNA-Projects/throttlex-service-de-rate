@@ -8,7 +8,7 @@ package domain
 //   - TenantID: Unique tenant identifier
 //   - Route: Optional route-specific policy (nil = applies to all routes)
 //   - Scope: TENANT (global) or TENANT_ROUTE (route-specific)
-//   - Algorithm: SLIDING_WINDOW (fixed window) or TOKEN_BUCKET
+//   - Algorithm: SLIDING_WINDOW (fixed window counter) or TOKEN_BUCKET
 //   - Limit: Max requests allowed per window
 //   - WindowSeconds: Time window in seconds
 //   - Burst: Max burst size for TOKEN_BUCKET (ignored for SLIDING_WINDOW)
@@ -17,7 +17,7 @@ type Policy struct {
 	TenantID      string  `json:"tenantId" binding:"required"`
 	Route         *string `json:"route,omitempty"`
 	Scope         string  `json:"scope" binding:"required,oneof=TENANT TENANT_ROUTE"`
-	Algorithm     string  `json:"algorithm" binding:"required,oneof=SLIDING_WINDOW TOKEN_BUCKET"`
+	Algorithm     string  `json:"algorithm" binding:"required,oneof=SLIDING_WINDOW FIXED_WINDOW TOKEN_BUCKET"`
 	Limit         int     `json:"limit" binding:"required,min=1"`
 	WindowSeconds int     `json:"windowSeconds" binding:"required,min=1"`
 	Burst         int     `json:"burst"`
