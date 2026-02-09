@@ -4,6 +4,11 @@
 /cmd/throttlex/throttlex.exe
 throttlex
 throttlex.exe
+/main
+large_file.bin
+
+# macOS artifacts
+__MACOSX/
 
 # Go
 *.exe
