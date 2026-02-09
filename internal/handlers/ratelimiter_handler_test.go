@@ -18,6 +18,7 @@ import (
 type mockRateLimiterService struct {
 	createPolicyFn func(ctx context.Context, policy *domain.Policy) error
 	getPoliciesFn  func(ctx context.Context, tenantID string) ([]*domain.Policy, error)
+	deletePolicyFn func(ctx context.Context, tenantID, route string) error
 	evaluateFn     func(ctx context.Context, req *domain.EvaluateRequest) (*domain.RateLimitResult, error)
 }
 
@@ -33,6 +34,13 @@ func (m *mockRateLimiterService) GetPolicies(ctx context.Context, tenantID strin
 		return m.getPoliciesFn(ctx, tenantID)
 	}
 	return []*domain.Policy{}, nil
+}
+
+func (m *mockRateLimiterService) DeletePolicy(ctx context.Context, tenantID, route string) error {
+	if m.deletePolicyFn != nil {
+		return m.deletePolicyFn(ctx, tenantID, route)
+	}
+	return nil
 }
 
 func (m *mockRateLimiterService) Evaluate(ctx context.Context, req *domain.EvaluateRequest) (*domain.RateLimitResult, error) {

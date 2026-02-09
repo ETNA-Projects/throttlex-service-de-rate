@@ -45,3 +45,16 @@ type RateLimitResult struct {
 	Limit     int
 	ResetAt   int64 // Unix timestamp when the limit resets
 }
+
+// APIKey represents an authentication key for API access.
+// Each key is linked to a tenant and has a role (admin or tenant).
+//
+// Fields:
+//   - Key: The API key string (prefixed with "txk_")
+//   - TenantID: The tenant this key belongs to ("_admin" for admin keys)
+//   - Role: "admin" (full access) or "tenant" (own resources only)
+type APIKey struct {
+	Key      string `json:"key"`
+	TenantID string `json:"tenantId"`
+	Role     string `json:"role"`
+}

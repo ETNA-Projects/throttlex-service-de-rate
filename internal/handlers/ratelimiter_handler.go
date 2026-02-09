@@ -72,6 +72,14 @@ func (h *RateLimiterHandler) Evaluate(c *gin.Context) {
 		return
 	}
 
+	// Validate tenant access: non-admin keys can only evaluate their own tenant
+	if authTenant, exists := c.Get("authTenantId"); exists {
+		if c.GetString("authRole") != "admin" && authTenant.(string) != req.TenantID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "access denied: cannot evaluate for another tenant"})
+			return
+		}
+	}
+
 	// Store tenantId in Gin context for the logging middleware
 	c.Set("tenantId", req.TenantID)
 
