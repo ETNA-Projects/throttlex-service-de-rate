@@ -388,72 +388,72 @@ export function LoadTester() {
   }, [status, computeBuckets, computeSummary]);
 
   // Main load test runner
-    // Uses precise tick-based pacing aligned to server-side window boundaries.
-    // Each request is scheduled individually with a target timestamp to avoid
-    // micro-bursts that would cause false rate-limit hits at window edges.
-    const startTest = useCallback(async () => {
-      abortRef.current = false;
-      resultsRef.current = [];
-      setResults([]);
-      setBuckets([]);
-      setSummary(null);
-      setElapsed(0);
-      setLiveCount(0);
-      setStatus("running");
+  // Uses precise tick-based pacing aligned to server-side window boundaries.
+  // Each request is scheduled individually with a target timestamp to avoid
+  // micro-bursts that would cause false rate-limit hits at window edges.
+  const startTest = useCallback(async () => {
+    abortRef.current = false;
+    resultsRef.current = [];
+    setResults([]);
+    setBuckets([]);
+    setSummary(null);
+    setElapsed(0);
+    setLiveCount(0);
+    setStatus("running");
 
-      // Wait until the next clean second boundary to align with server windows
-      const nowMs = Date.now();
-      const msUntilNextSecond = 1000 - (nowMs % 1000);
-      await sleep(msUntilNextSecond + 50); // +50ms safety margin
+    // Wait until the next clean second boundary to align with server windows
+    const nowMs = Date.now();
+    const msUntilNextSecond = 1000 - (nowMs % 1000);
+    await sleep(msUntilNextSecond + 50); // +50ms safety margin
 
-      const start = Date.now();
-      startTimeRef.current = start;
-      const endTime = start + config.durationSeconds * 1000;
+    const start = Date.now();
+    startTimeRef.current = start;
+    const endTime = start + config.durationSeconds * 1000;
 
-      // Interval between individual requests (in ms)
-      const intervalMs = 1000 / config.requestsPerSecond;
-      // How many requests can fly in parallel (sliding window of concurrency)
-      const maxInFlight = config.concurrency;
-      let inFlight = 0;
-      let sent = 0;
+    // Interval between individual requests (in ms)
+    const intervalMs = 1000 / config.requestsPerSecond;
+    // How many requests can fly in parallel (sliding window of concurrency)
+    const maxInFlight = config.concurrency;
+    let inFlight = 0;
+    let sent = 0;
 
-      // Promise-based pacing: schedule each request at its exact target time
-      const allDone: Promise<void>[] = [];
+    // Promise-based pacing: schedule each request at its exact target time
+    const allDone: Promise<void>[] = [];
 
-      const scheduleNext = () => {
-        while (
-          !abortRef.current &&
-          Date.now() < endTime &&
-          inFlight < maxInFlight
-        ) {
-          const targetTime = start + sent * intervalMs;
-          const now = Date.now();
-          const delay = Math.max(0, targetTime - now);
+    const scheduleNext = () => {
+      while (
+        !abortRef.current &&
+        Date.now() < endTime &&
+        inFlight < maxInFlight
+      ) {
+        const targetTime = start + sent * intervalMs;
+        const now = Date.now();
+        const delay = Math.max(0, targetTime - now);
 
-          if (delay > 50) break; // Don't schedule too far ahead
+        if (delay > 50) break; // Don't schedule too far ahead
 
-          inFlight++;
-          sent++;
+        inFlight++;
+        sent++;
 
-          const p = (async () => {
-            if (delay > 0) await sleep(delay);
-            const result = await sendOneRequest(config);
-            resultsRef.current.push(result);
-            inFlight--;
-          })();
-          allDone.push(p);
-        }
-      };
-
-      // Main loop: schedule requests and yield control periodically
-      while (Date.now() < endTime && !abortRef.current) {
-        scheduleNext();
-        // Yield to the browser event loop — short sleep to keep UI responsive
-        await sleep(Math.max(1, intervalMs / 2));
+        const p = (async () => {
+          if (delay > 0) await sleep(delay);
+          const result = await sendOneRequest(config);
+          resultsRef.current.push(result);
+          inFlight--;
+        })();
+        allDone.push(p);
       }
+    };
 
-      // Wait for all in-flight requests to complete
-      await Promise.all(allDone);
+    // Main loop: schedule requests and yield control periodically
+    while (Date.now() < endTime && !abortRef.current) {
+      scheduleNext();
+      // Yield to the browser event loop — short sleep to keep UI responsive
+      await sleep(Math.max(1, intervalMs / 2));
+    }
+
+    // Wait for all in-flight requests to complete
+    await Promise.all(allDone);
     // Final computation
     const finalElapsed = (Date.now() - start) / 1000;
     const finalBuckets = computeBuckets(resultsRef.current, start);
@@ -605,16 +605,24 @@ export function LoadTester() {
               </span>
             </div>
           </div>
-          {currentPolicy.algorithm === "FIXED_WINDOW" && currentPolicy.windowSeconds <= 5 && (
-            <div className="flex items-start gap-2 ml-8 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
-              <Info className="w-4 h-4 text-[var(--accent-light)] mt-0.5 shrink-0" />
-              <p className="text-xs text-[var(--muted-foreground)]">
-                <strong className="text-[var(--foreground)]">Window très courte ({currentPolicy.windowSeconds}s)</strong> — L&apos;algorithme FIXED_WINDOW découpe le temps en fenêtres alignées sur l&apos;horloge serveur.
-                Si vous envoyez exactement {currentPolicy.limit} req/s, quelques requêtes (~0.5%) peuvent être bloquées aux frontières de fenêtre (latence réseau).
-                C&apos;est normal. Pour un test exact, utilisez une limite légèrement supérieure au débit, ou passez en <strong>TOKEN_BUCKET</strong> qui n&apos;a pas ce problème.
-              </p>
-            </div>
-          )}
+          {currentPolicy.algorithm === "FIXED_WINDOW" &&
+            currentPolicy.windowSeconds <= 5 && (
+              <div className="flex items-start gap-2 ml-8 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+                <Info className="w-4 h-4 text-[var(--accent-light)] mt-0.5 shrink-0" />
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  <strong className="text-[var(--foreground)]">
+                    Window très courte ({currentPolicy.windowSeconds}s)
+                  </strong>{" "}
+                  — L&apos;algorithme FIXED_WINDOW découpe le temps en fenêtres
+                  alignées sur l&apos;horloge serveur. Si vous envoyez
+                  exactement {currentPolicy.limit} req/s, quelques requêtes
+                  (~0.5%) peuvent être bloquées aux frontières de fenêtre
+                  (latence réseau). C&apos;est normal. Pour un test exact,
+                  utilisez une limite légèrement supérieure au débit, ou passez
+                  en <strong>TOKEN_BUCKET</strong> qui n&apos;a pas ce problème.
+                </p>
+              </div>
+            )}
         </div>
       )}
 
@@ -1087,28 +1095,45 @@ export function LoadTester() {
       )}
 
       {/* ── Boundary explanation ─────────────────────────────────────────── */}
-      {summary && (status === "finished" || status === "stopped") &&
+      {summary &&
+        (status === "finished" || status === "stopped") &&
         currentPolicy?.algorithm === "FIXED_WINDOW" &&
         summary.totalBlocked > 0 &&
         summary.blockRate < 5 && (
-        <div className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/5 p-4">
-          <div className="flex items-start gap-3">
-            <Info className="w-5 h-5 text-[var(--accent-light)] mt-0.5 shrink-0" />
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-[var(--accent-light)]">
-                ~{summary.totalBlocked} requêtes bloquées aux frontières de fenêtre
-              </h3>
-              <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
-                Avec <strong className="text-[var(--foreground)]">FIXED_WINDOW</strong>, le serveur découpe le temps en fenêtres de {currentPolicy.windowSeconds}s alignées sur l&apos;horloge UNIX.
-                Quand le client envoie une requête à la milliseconde 999, le serveur peut la recevoir à la milliseconde 1001 → elle tombe dans la fenêtre suivante.
-                Ce décalage de quelques ms aux frontières cause ~0.5-1 blocked par seconde. Avec {summary.elapsedSeconds.toFixed(0)}s de test → ~{Math.round(summary.elapsedSeconds * 0.5)}-{Math.round(summary.elapsedSeconds)} blocked attendus.
-                <br />
-                <strong className="text-[var(--foreground)]">Solutions :</strong> augmenter la window (&gt;10s), accepter la marge de ~1%, ou passer en <strong>TOKEN_BUCKET</strong> (pas de frontières fixes).
-              </p>
+          <div className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/5 p-4">
+            <div className="flex items-start gap-3">
+              <Info className="w-5 h-5 text-[var(--accent-light)] mt-0.5 shrink-0" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-medium text-[var(--accent-light)]">
+                  ~{summary.totalBlocked} requêtes bloquées aux frontières de
+                  fenêtre
+                </h3>
+                <p className="text-xs text-[var(--muted-foreground)] leading-relaxed">
+                  Avec{" "}
+                  <strong className="text-[var(--foreground)]">
+                    FIXED_WINDOW
+                  </strong>
+                  , le serveur découpe le temps en fenêtres de{" "}
+                  {currentPolicy.windowSeconds}s alignées sur l&apos;horloge
+                  UNIX. Quand le client envoie une requête à la milliseconde
+                  999, le serveur peut la recevoir à la milliseconde 1001 → elle
+                  tombe dans la fenêtre suivante. Ce décalage de quelques ms aux
+                  frontières cause ~0.5-1 blocked par seconde. Avec{" "}
+                  {summary.elapsedSeconds.toFixed(0)}s de test → ~
+                  {Math.round(summary.elapsedSeconds * 0.5)}-
+                  {Math.round(summary.elapsedSeconds)} blocked attendus.
+                  <br />
+                  <strong className="text-[var(--foreground)]">
+                    Solutions :
+                  </strong>{" "}
+                  augmenter la window (&gt;10s), accepter la marge de ~1%, ou
+                  passer en <strong>TOKEN_BUCKET</strong> (pas de frontières
+                  fixes).
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* ── Detailed Latency Table ────────────────────────────────────────── */}
       {summary && (status === "finished" || status === "stopped") && (

@@ -28,14 +28,16 @@ lint:
     - apk add --no-cache curl git
     - curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b /usr/local/bin v1.60.3
   script:
-    - golangci-lint run --timeout 5m ./...
+    # Only lint Go source, skip dashboard and node_modules
+    - golangci-lint run --timeout 5m ./cmd/... ./internal/... ./tests/...
   allow_failure: false
 
 fmt-check:
   stage: quality
   image: golang:${GO_VERSION}-alpine
   script:
-    - test -z "$(gofmt -l .)" || (echo "Code not formatted. Run 'go fmt ./...'" && gofmt -l . && exit 1)
+    # Only check Go formatting in Go source, skip dashboard and node_modules
+    - test -z "$(gofmt -l cmd internal tests)" || (echo "Code not formatted. Run 'go fmt ./...'" && gofmt -l cmd internal tests && exit 1)
   allow_failure: false
 
 sast:
@@ -44,8 +46,9 @@ sast:
   before_script:
     - go install github.com/securego/gosec/v2/cmd/gosec@latest
   script:
-    - gosec -fmt json -out gosec-report.json ./... || true
-    - gosec -fmt text ./... || true
+    # Only scan Go source, skip dashboard and node_modules
+    - gosec -fmt json -out gosec-report.json ./cmd/... ./internal/... ./tests/... || true
+    - gosec -fmt text ./cmd/... ./internal/... ./tests/... || true
   artifacts:
     paths:
       - gosec-report.json
